@@ -2195,6 +2195,20 @@ p, li { white-space: pre-wrap; }
                              </property>
                             </widget>
                            </item>
+                           <item row="22" column="0">
+                            <widget class="QLabel" name="label_weekly_offering">
+                             <property name="text">
+                              <string>每周主日奉献</string>
+                             </property>
+                            </widget>
+                           </item>
+                           <item row="22" column="1" colspan="2">
+                            <widget class="QLineEdit" name="lineEdit_weekly_offering_note">
+                             <property name="toolTip">
+                              <string>导入 Excel 时从“主日奉献”一行读出，格式：7月5日:707.89,7月12日:232.20</string>
+                             </property>
+                            </widget>
+                           </item>
                           </layout>
                          </item>
                          <item>
@@ -3682,6 +3696,13 @@ p, li { white-space: pre-wrap; }
                     <widget class="QPushButton" name="pushButton_load_db_info_bulletin">
                      <property name="text">
                       <string>数据库信息提取</string>
+                     </property>
+                    </widget>
+                   </item>
+                   <item>
+                    <widget class="QPushButton" name="pushButton_import_whatsapp">
+                     <property name="text">
+                      <string>WhatsApp导入</string>
                      </property>
                     </widget>
                    </item>

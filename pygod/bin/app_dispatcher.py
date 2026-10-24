@@ -3,6 +3,7 @@ sys.path.append(str(pathlib.Path(__file__).parent.parent.parent))
 from pygod.apps.ppt_worker.scripts.ppt_worker import ppt
 from pygod.apps.bible_reader.scripts.bible_reader_gui import reader
 from pygod.apps.py_scheduler.bin.manager_gui import scheduler
+from pygod.apps.whatsapp_worker.scripts.whatsapp_extractor import whatsapp
 
 @click.group()
 def dispatcher():
@@ -11,6 +12,7 @@ def dispatcher():
 dispatcher.add_command(ppt)
 dispatcher.add_command(reader)
 dispatcher.add_command(scheduler)
+dispatcher.add_command(whatsapp)
 
 if __name__=='__main__':
     '''use guide

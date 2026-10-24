@@ -134,6 +134,7 @@ class MyMainWindow(QMainWindow):
         self.pushButton_append_rsp_scripture.clicked.connect(self.update_or_append_scripture)
         #bulletin worker
         self.pushButton_load_db_info_bulletin.clicked.connect(lambda:db_bulletin.extract_bulletin_record(self))
+        self.pushButton_import_whatsapp.clicked.connect(lambda:db_bulletin.import_whatsapp_draft(self))
         self.pushButton_save_bulletin_info.clicked.connect(lambda:db_bulletin.add_one_bulletin_record(self))
         self.pushButton_delete_bulletin_record.clicked.connect(lambda:db_bulletin.delete_bulletin_record(self))
         self.pushButton_make_bulletin.clicked.connect(lambda:db_bulletin.save_bulletin_content_in_txt_format_and_make_bulletin(self))
