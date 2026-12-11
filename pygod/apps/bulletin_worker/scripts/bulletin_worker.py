@@ -123,8 +123,22 @@ class makeBulletin(object):
             'alignment':WD_ALIGN_PARAGRAPH.LEFT,
             'font_style': 'FontTitleBigStyle'
     }
-    format_list = [format_title_big, format_body, format_report]
-    format_style_list = ['FontTitleBigStyle','FontBodyStyle','FontReportStyle']
+    #the section headings on page 1 are set in the gothic face a point larger than the
+    #body, so they read as headings - in the book face at body size they disappear into
+    #the text under them
+    format_heading = {
+            'style':'Normal',
+            'font_name':'FZHei-B01S',
+            'font_size': 11,
+            'bold': True,
+            'line_spacing': 10,
+            'space_after':5,
+            'space_before':5,
+            'alignment':WD_ALIGN_PARAGRAPH.LEFT,
+            'font_style': 'FontHeadingStyle'
+    }
+    format_list = [format_title_big, format_body, format_report, format_heading]
+    format_style_list = ['FontTitleBigStyle','FontBodyStyle','FontReportStyle','FontHeadingStyle']
 
     #the two hard breaks cut the bulletin into three independently flowing regions:
     #page 1 (two columns), then the left and the right column of page 2
@@ -148,6 +162,7 @@ class makeBulletin(object):
         self.make_two_columns()
         self.set_margin()
         self.add_customized_style()
+        self.set_list_indent()
 
     @property
     def line_scale(self):
@@ -215,11 +230,16 @@ class makeBulletin(object):
         format.update(kwargs)
         format['font_size'] = format['font_size'] * self.font_scale
         format['line_spacing'] = format['line_spacing'] * self.font_scale * self.line_scale
+        #the space above and below a paragraph is leading like any other, so it rides the
+        #region's scale too - left fixed it would be height the fitter cannot give back,
+        #and every point of that is a point it can no longer use to fill the column
+        space_after = format['space_after'] * self.line_scale
+        space_before = format['space_before'] * self.line_scale
         for each in par_text_list:
             pg = self.doc.add_paragraph(style = format['style'])
             pg.paragraph_format.line_spacing = Pt(format['line_spacing'])
-            pg.paragraph_format.space_after = Pt(format['space_after'])
-            pg.paragraph_format.space_before = Pt(format['space_before'])
+            pg.paragraph_format.space_after = Pt(space_after)
+            pg.paragraph_format.space_before = Pt(space_before)
             pg.paragraph_format.alignment = format['alignment']
             _each = each.rsplit('+')
             for idx, each_item in enumerate(_each):
@@ -589,8 +609,37 @@ class makeBulletin(object):
         self.add_spacing(spacing)
 
     def add_report(self, contents):
-        self.add_paragraphs(['教会通讯'],format = self.format_body, font_size = 10, space_before = 5, space_after = 5, bold = True)
+        self.add_paragraphs(['教会通讯'],format = self.format_heading)
         self.add_paragraphs(contents, format = self.format_report, line_spacing = 15)
+
+    #how far the numbered lists are indented, in twips, matching the polished bulletins.
+    #word's own default for 'List Number' is 360
+    list_indent = 442
+
+    def set_list_indent(self, indent = None):
+        """indent the numbered lists at the numbering definition rather than the paragraph
+
+        word takes two separate measurements off the level: the number is dropped on the
+        level's tab stop, and the wrapped lines start at the level's indent. setting only
+        the paragraph indent moves the second and leaves the first where it was, which
+        pulls the two apart instead of lining them up - so both are set here, together.
+        """
+        indent = self.list_indent if indent==None else indent
+        w = qn('w:ind').rsplit('}')[0] + '}'
+        numbering = self.doc.part.numbering_part.element
+        for lvl in numbering.iter(f'{w}lvl'):
+            style = lvl.find(f'{w}pStyle')
+            if style==None or style.get(f'{w}val')!='ListNumber':
+                continue
+            ppr = lvl.find(f'{w}pPr')
+            if ppr==None:
+                continue
+            for tab in ppr.iter(f'{w}tab'):
+                tab.set(f'{w}pos', str(indent))
+            ind = ppr.find(f'{w}ind')
+            if ind!=None:
+                ind.set(f'{w}left', str(indent))
+                ind.set(f'{w}hanging', str(indent))
 
     def restart_list_numbering(self):
         """give the next 'List Number' paragraphs a numbering of their own, starting at 1
@@ -619,7 +668,7 @@ class makeBulletin(object):
         return new_id
 
     def add_pray_list(self, contents):
-        self.add_paragraphs(['感恩、代祷事项'],format = self.format_body, font_size = 10, space_before = 5, space_after = 5, bold = True)
+        self.add_paragraphs(['感恩、代祷事项'],format = self.format_heading)
         first = len(self.doc.paragraphs)
         self.add_paragraphs(contents, format = self.format_report)
         num_id = self.restart_list_numbering()
@@ -635,13 +684,13 @@ class makeBulletin(object):
         self.add_paragraphs(contents, format = self.format_body, font_size = 10)
         
     def add_monthly_service_table(self, contents):
-        self.add_paragraphs(['主日崇拜服事表'],format = self.format_body, font_size = 10, bold = True)
+        self.add_paragraphs(['主日崇拜服事表'],format = self.format_heading)
         tb = self.add_table(font_size=10, content=contents,borders = {'left':True,'right':True,'up':True,'down':True}, bold_cols=[0], bold_rows=[0], valign=WD_ALIGN_VERTICAL.CENTER)
         for i in range(1, len(contents),2):
             self.shade_row(tb, i, self.shade_color_code, '000000')
 
     def add_last_month_record_table(self, offering_attendence_content, bible_study_attendence_content):
-        self.add_paragraphs(['奉献纪录，主日及各查经小组出席人数'],format = self.format_body, font_size = 10, line_after = 5, line_before = 5, bold = True)
+        self.add_paragraphs(['奉献纪录，主日及各查经小组出席人数'],format = self.format_heading)
         tb = self.add_table(font_size=10, content=offering_attendence_content,borders = {'left':True,'right':True,'up':True,'down':True}, bold_cols=[0], bold_rows=[0])
         self.shade_row(tb, 0, self.shade_color_code, '000000')
         self.add_spacing(5)
@@ -851,7 +900,7 @@ def measure_layout(doc_path):
         return None
 
 def main(year, month, content_file, doc_file=None, font_scale=1.0, fit_pages=2,
-         line_scale=1.0, rounds=8, tolerance=10, min_line_scale=0.6, max_line_scale=2.5,
+         line_scale=1.0, rounds=8, tolerance=16, min_line_scale=0.6, max_line_scale=2.5,
          progress=None):
     """build the bulletin and set each region's leading so it fills its column
 
@@ -862,6 +911,9 @@ def main(year, month, content_file, doc_file=None, font_scale=1.0, fit_pages=2,
     there is no gap left underneath. the type sizes are never touched.
     an overlong region pushes a third page rather than quietly shifting the fixed blocks,
     so `pages == fit_pages` is what says the whole layout is still sound.
+    `tolerance` is how close to the foot of the column counts as filled. leading only
+    moves the text a whole line at a time, so asking for closer than one line box just
+    makes the loop chase a gap it cannot close and run out of rounds instead.
     pass fit_pages=None to build once at the given scale and skip word altogether.
     `progress` is called as progress(step, total, message) after every build and every
     measurement, so a caller with a gui can show how far along the fitting is.
@@ -896,7 +948,7 @@ def main(year, month, content_file, doc_file=None, font_scale=1.0, fit_pages=2,
     if not fit_pages:
         return _finish(path)
 
-    good = None
+    good, good_gap = None, None
     for round_no in range(rounds):
         _report(f'检查排版（第 {round_no+1} 轮）…')
         measured = measure_layout(path)
@@ -907,8 +959,13 @@ def main(year, month, content_file, doc_file=None, font_scale=1.0, fit_pages=2,
             return path
         pages, ends = measured
         if pages<=fit_pages:
-            good = dict(scales)
-            if all(abs(ends[each]-COLUMN_BOTTOM)<=tolerance for each in scales):
+            #the round worth keeping is the one whose worst-placed region sits closest to
+            #the foot of its column, not simply the last one that came in under the page
+            #count - a later round can still fit and yet leave a wider gap than one before it
+            gap = max(abs(ends[each]-COLUMN_BOTTOM) for each in scales)
+            if good_gap==None or gap<good_gap:
+                good, good_gap = dict(scales), gap
+            if gap<=tolerance:
                 return _finish(path)
             #room left over (or slightly too much): move each region's leading by the
             #ratio of the space it should span to the space it currently spans
