@@ -996,7 +996,32 @@ def main(year, month, content_file, doc_file=None, font_scale=1.0, fit_pages=2,
 
 emojs = ['🏠','🚉','🎁','📅''✝️','🕮','🌍','🏴󠁢󠁲󠁧󠁯󠁿','📍','👉','✬','♛','👨🏻‍🏫','✍🏽','🏛','💎','📝','📧','📙','📖','📃','✒️','🎦','🌐',\
          '➡️','💬','🤍','☞', '🏳️','⌨️','📪']
-if __name__ == '__main__':
+def cli(argv=None):
+    """command line entry, used by the book app:
+
+        bulletin_worker.py YEAR MONTH CONTENT_FILE [--out DOCX] [--no-fit]
+
+    YEAR/MONTH is the month the bulletin is made in (the bulletin is titled with the next month).
+    Fitting the leading to the columns needs word (see measure_layout), so it only runs on
+    windows; elsewhere the document is built once and left as it is.
+    """
+    import argparse
+    parser = argparse.ArgumentParser(description='make the monthly bulletin (.docx)')
+    parser.add_argument('year', type=int)
+    parser.add_argument('month', type=int, choices=range(1, 13), metavar='MONTH')
+    parser.add_argument('content_file')
+    parser.add_argument('--out', default=None, help='path of the .docx, default: src/bulletin-YEAR-MONTH.docx')
+    parser.add_argument('--no-fit', action='store_true', help='build once, do not fit the leading with word')
+    args = parser.parse_args(argv)
+    fit_pages = None if args.no_fit or sys.platform != 'win32' else 2
+    path = main(args.year, args.month, args.content_file, args.out, fit_pages=fit_pages)
+    print(path)
+    return 0
+
+
+if __name__ == '__main__' and len(sys.argv) > 1:
+    sys.exit(cli())
+elif __name__ == '__main__':
     worker = makeBulletin(2025, 1)
     worker.make_doc_in_one_go("C:\\Users\\qiucanro\\pygodAppData\\content_files\\bulletin_2025-1.txt")
     '''
