@@ -136,6 +136,34 @@ def load_bulletin_footnote_figures(self, ws):
     if candidates:
         _set('lineEdit_accumulated_deficit', _num(candidates[-1], 3))
 
+    load_weekly_offering(self, ws, find)
+
+def load_weekly_offering(self, ws, find):
+    """the offering of each sunday, which the bulletin prints under the attendance
+
+    it is the '主日奉献' row near the foot of the sheet (its row moves from month to
+    month), with the sundays in the row above it. the year on those dates is sometimes
+    left over from an older sheet, so only month and day are kept
+    """
+    row = find(lambda t: t=='主日奉献')
+    if row is None or row<2:
+        return
+    weeks = []
+    for col in range(3, ws.max_column+1):
+        day, value = ws.cell(row=row-1, column=col).value, ws.cell(row=row, column=col).value
+        if isinstance(day, (int, float)) and not isinstance(day, bool):
+            #a sheet saved as plain values holds the date as excel's day count
+            day = datetime.datetime(1899, 12, 30) + datetime.timedelta(days=int(day))
+        if not isinstance(day, datetime.datetime):
+            continue
+        try:
+            value = float(value)
+        except (TypeError, ValueError):
+            continue
+        weeks.append(f'{day.month}月{day.day}日:{value:.2f}')
+    if len(weeks)>0:
+        self.lineEdit_weekly_offering_note.setText(','.join(weeks))
+
 def init_pandas_model_from_db(self):
     args = {'self': self, 
             'tab_indx': 3, 

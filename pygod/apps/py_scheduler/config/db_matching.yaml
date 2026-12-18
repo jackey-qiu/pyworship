@@ -228,6 +228,10 @@ db_types:
                 fund_seminary_expense: lineEdit_fund_seminary_expense
                 fund_seminary_balance: lineEdit_fund_seminary_balance
                 fund_mission_balance: lineEdit_fund_mission_balance
+                #the sunday offering of each week ('7月5日:707.89,7月12日:232.20'), for the
+                #bulletin's 奉献 line. the _note ending keeps it a string and out of the
+                #income/expense lines of the finance table
+                weekly_offering_note: lineEdit_weekly_offering_note
                 income_offering_onside_note: lineEdit_income_1_note
                 income_offering_online_note: lineEdit_income_2_note
                 income_offering_lubeck_note: lineEdit_income_3_note

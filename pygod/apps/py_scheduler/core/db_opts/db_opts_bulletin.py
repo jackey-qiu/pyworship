@@ -3,9 +3,10 @@ import datetime
 from pathlib import Path
 from functools import partial
 from .common_db_opts import *
-from PyQt5.QtWidgets import QMessageBox, QProgressDialog, QApplication
+from PyQt5.QtWidgets import QMessageBox, QProgressDialog, QApplication, QFileDialog
 from PyQt5.QtCore import Qt
 from pygod.apps.bulletin_worker.scripts.bulletin_worker import main as bulletin
+from pygod.apps.whatsapp_worker.scripts.whatsapp_extractor import load_draft as load_whatsapp_draft, to_widget_texts as whatsapp_widget_texts, work_folder as whatsapp_work_folder, offering_line as whatsapp_offering_line
 import locale
 locale.setlocale(locale.LC_ALL, 'de_DE.UTF-8')
 
@@ -331,3 +332,74 @@ def save_bulletin_content_in_txt_format_and_make_bulletin(self, create_file = Tr
         error_pop_up(f"{doc_file_name} created and saved in {str(content_folder)}", 'Information')
     except Exception as e:
         error_pop_up(f'ERROR: {e}', 'Error')
+
+def import_whatsapp_draft(self):
+    """fill the 月报 fields from the draft.json claude code wrote from the whatsapp export
+
+    the fields are only filled in on the tab - nothing reaches the database until
+    '入库或更新' is pressed, same as typing them by hand
+    """
+    year = int(self.lineEdit_year_bulletin.text())
+    month = int(self.comboBox_bulletin_month.currentText())
+    folder = whatsapp_work_folder(year, month)
+    start = folder if folder.exists() else Path.home()
+    source, _ = QFileDialog.getOpenFileName(self, '选择 Claude Code 整理好的草稿 draft.json', str(start), 'draft (*.json)')
+    if not source:
+        return
+    try:
+        draft = load_whatsapp_draft(source)
+    except Exception as e:
+        error_pop_up(f'草稿读取失败：{e}', 'Error')
+        return
+    fields = whatsapp_widget_texts(draft)
+    if len(fields)==0:
+        error_pop_up('草稿里没有月报内容。', 'Warning')
+        return
+    def _text(widget):
+        widget = getattr(self, widget)
+        return widget.toPlainText() if hasattr(widget, 'toPlainText') else widget.text()
+    filled = [each for each in fields if _text(each).strip()!='']
+    if len(filled)>0:
+        reply = QMessageBox.question(self, 'Message', f'有 {len(filled)} 个栏目已经有内容，用草稿覆盖吗？',
+                                     QMessageBox.Yes | QMessageBox.No, QMessageBox.No)
+        if reply!=QMessageBox.Yes:
+            return
+    for widget, text in fields.items():
+        if hasattr(getattr(self, widget), 'setPlainText'):
+            getattr(self, widget).setPlainText(text)
+        else:
+            getattr(self, widget).setText(text)
+    #the chat never carries the offering - it comes from the finance record of the month
+    #the attendance is for
+    offering_note = fill_offering_from_finance(self, year, month, [each['date'] for each in draft['sunday_records']])
+    msg = QMessageBox(self)
+    msg.setIcon(QMessageBox.Information)
+    msg.setWindowTitle('WhatsApp 导入')
+    msg.setText(f'已从草稿填入 {len(fields)} 个栏目。\n{offering_note}\n'
+                '请逐项核对（需要核对的地方见 Show Details），确认无误后再点「入库或更新」。')
+    if len(draft['review_notes'])>0:
+        msg.setDetailedText('需要人工核对：\n' + '\n'.join(f'- {each}' for each in draft['review_notes']))
+    msg.exec_()
+
+def fill_offering_from_finance(self, year, month, dates):
+    """put the sunday offerings of the month before into the 奉　献 line, from the finance db
+
+    the finance record is the one stored from that month's excel ('2026_7月'). returns a
+    line saying what happened, for the message after the import
+    """
+    pre_year, pre_month = (year, month-1) if month!=1 else (year-1, 12)
+    group_id = f'{pre_year}_{pre_month}月'
+    try:
+        record = self.mongo_client[self.lineEdit_db_finance.text()]['finance_info'].find_one({'group_id': group_id})
+    except Exception as e:
+        return f'奉献金额没有填：读取财务库失败（{e}）。'
+    if record==None:
+        return f'奉献金额没有填：财务库里还没有 {group_id} 的记录，请先导入该月财务报告。'
+    line = whatsapp_offering_line(record.get('weekly_offering_note', ''), dates)
+    if line==None:
+        return (f'奉献金额没有填：{group_id} 的财务记录里没有每周主日奉献，'
+                '请在财务页重新导入该月 Excel 并入库。')
+    self.lineEdit_offerings_note.setText(line)
+    if '?' in line.split(',', 1)[1].split(','):
+        return f'奉献金额已从财务库（{group_id}）填入，但有的主日对不上日期，写成了“?”。'
+    return f'奉献金额已从财务库（{group_id}）填入。'
