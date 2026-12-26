@@ -307,6 +307,14 @@ class makeBulletin(object):
             rfonts.set(qn(f'w:{attr}'), latin)
         rfonts.set(qn('w:eastAsia'), east)
 
+    def _set_mark_font(self, pg, face, size):
+        """the number of a list item takes the font of the paragraph mark, not of the text -
+        left alone it is set in the default 11pt, a size larger than the text"""
+        half_points = int(round(size * 2))
+        pg._p.get_or_add_pPr().append(parse_xml(
+            f'<w:rPr {nsdecls("w")}><w:rFonts w:ascii="{face}" w:hAnsi="{face}" w:cs="{face}" w:eastAsia="{face}"/>'
+            f'<w:sz w:val="{half_points}"/><w:szCs w:val="{half_points}"/></w:rPr>'))
+
     def write_text(self, pg, text, face, size, bold = None, latin = None, style = None):
         """put text into a paragraph, one run per font it needs
 
@@ -353,6 +361,8 @@ class makeBulletin(object):
                 #first segment is bold when '+' is used as bold/normal separator
                 bold = True if idx==0 and len(_each) > 1 else format['bold']
                 self.write_text(pg, each_item, face, size, bold, latin = format.get('latin'), style = format['font_style'])
+            if format['style'].startswith('List'):
+                self._set_mark_font(pg, face, size)
             paragraphs.append(pg)
         return paragraphs
 
@@ -686,12 +696,12 @@ class makeBulletin(object):
         if len(contents)==4:
             icons = [ICONS['calendar'], ICONS['edit'], ICONS['user'], ICONS['bookmark']]
             contents = [[icon]+row for icon, row in zip(icons, contents)]
-        #the icon column is narrow, the dates share the rest. ruled above and below every row,
-        #no vertical lines at all
+        #the icon column is narrow, the dates share the rest. ruled above and below every row
+        #and down the two outer edges - nothing between the columns
         cols = len(contents[0])
         icon_width, width = 28.1, 393.4
         col_widths = [icon_width] + [(width - icon_width)/(cols-1)]*(cols-1) if cols>1 else [width]
-        tb = self.add_table(font_size= 10, content = contents, alignments=WD_ALIGN_PARAGRAPH.CENTER,borders = {'left':False,'right':False,'up':True,'down':True}, valign=WD_ALIGN_VERTICAL.CENTER,
+        tb = self.add_table(font_size= 10, content = contents, alignments=WD_ALIGN_PARAGRAPH.CENTER,borders = {'left':True,'right':True,'up':True,'down':True}, outer_sides_only=True, valign=WD_ALIGN_VERTICAL.CENTER,
                             font_name=FONT_ROUND, col_widths=col_widths, total_width=width, row_heights=[20, 34.2, 20, 28.4], table_alignment=WD_TABLE_ALIGNMENT.CENTER)
         self.shade_row(tb, 0, self.shade_color_code, None)
         self.shade_row(tb, 2, self.shade_color_code, None)
@@ -823,16 +833,17 @@ class makeBulletin(object):
         num_id = self.restart_list_numbering()
         if num_id!=None:
             for pg in self.doc.paragraphs[first:]:
-                pg._p.get_or_add_pPr().append(parse_xml(
-                    f'<w:numPr {nsdecls("w")}><w:ilvl w:val="0"/>'
-                    f'<w:numId w:val="{num_id}"/></w:numPr>'))
+                #python-docx puts the numbering where the schema wants it (before the spacing)
+                num_pr = pg._p.get_or_add_pPr().get_or_add_numPr()
+                num_pr.get_or_add_ilvl().val = 0
+                num_pr.get_or_add_numId().val = int(num_id)
 
     def add_monthly_scripture(self, contents):
         #the heading: a dagger and the title, in the brush face
         heading = self.doc.add_paragraph()
         self._set_leading(heading, 18)
         heading.paragraph_format.space_before = Pt(5 * self.line_scale)
-        heading.paragraph_format.space_after = Pt(12 * self.line_scale)
+        heading.paragraph_format.space_after = Pt(0)
         size = 12 * self.font_scale
         dagger = heading.add_run('†')
         dagger.font.size, dagger.font.bold = Pt(size), True
@@ -846,7 +857,8 @@ class makeBulletin(object):
             contents = list(contents)
             contents[-1], reference = split_reference(contents[-1])
         verse_format = dict(self.format_body, line_spacing = 14, space_before = 5, font_size = 10, latin = FONT_LATIN)
-        self.add_paragraphs(contents, format = verse_format)
+        #the verse sits right under the heading, no air between them
+        self.add_paragraphs(contents, format = dict(verse_format, space_before = 0))
         if reference!=None:
             self.add_paragraphs([reference], format = verse_format, alignment = WD_ALIGN_PARAGRAPH.RIGHT)
         
