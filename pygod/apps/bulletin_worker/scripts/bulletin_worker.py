@@ -1,11 +1,11 @@
-import os, sys, subprocess, calendar
+import os, sys, subprocess, calendar, re
 from xml.sax.saxutils import escape
 from docx.oxml.ns import nsdecls, qn
 from docx.oxml import parse_xml
 from docx import Document 
 from docx.shared import Pt, RGBColor        # Shared classes with defined ”Unit” and ”Colors”
 from docx.enum.dml import MSO_THEME_COLOR   # Enumerations class with various definitions
-from docx.enum.text import WD_UNDERLINE,WD_ALIGN_PARAGRAPH,WD_BREAK
+from docx.enum.text import WD_UNDERLINE,WD_ALIGN_PARAGRAPH,WD_BREAK,WD_LINE_SPACING
 from docx.enum.table import WD_TABLE_ALIGNMENT, WD_ALIGN_VERTICAL
 from docx.enum.style import WD_STYLE_TYPE
 from docx.enum.section import WD_ORIENT, WD_SECTION
@@ -76,64 +76,123 @@ def set_cell_border(cell, left = False, right = False, up = False, down = False)
                 if key in edge_data:
                     element.set(qn('w:{}'.format(key)), str(edge_data[key]))
 
+# the fonts, named the way word lists them on a machine that has the founder fonts installed.
+# (the PostScript names - FZShuSong-Z01S and the like - are not what word shows or writes back
+# once somebody edits the file, so the document is built with the names it ends up with anyway)
+FONT_BOOK = '方正书宋简体'
+FONT_ROUND = '方正准圆简体'
+FONT_HEI = '方正黑体简体'
+FONT_THIN = '方正细圆简体'
+FONT_TITLE = '方正铁筋隶书简体'
+FONT_ICON = 'FontAwesome'
+FONT_LATIN = 'Times New Roman'
+#the founder fonts have no ü / ß
+FONT_UMLAUT = 'Arial'
+
+#FontAwesome 4.6 (FontAwesome.otf has to be installed where the document is opened).
+#the icons are ordinary characters in the private use area, set in the icon font
+ICONS = {
+    'calendar': '\uf073', 'edit': '\uf044', 'user': '\uf007', 'bookmark': '\uf02e',
+    'home': '\uf015', 'train': '\uf238', 'globe': '\uf0ac', 'facebook': '\uf082', 'book': '\uf02d',
+    'marker': '\uf041', 'exit': '\uf08b', 'group': '\uf0c0',
+}
+UMLAUTS = 'äöüÄÖÜß'
+
+def char_kind(char):
+    """which font a character is set in: the icon font, the euro sign / umlauts or plain text"""
+    if '\uf000' <= char <= '\uf2ff':
+        return 'icon'
+    if char == '€':
+        return 'euro'
+    if char in UMLAUTS:
+        return 'umlaut'
+    return 'text'
+
+def split_kinds(text):
+    """cut a text into (kind, piece) runs, one per change of font"""
+    pieces = []
+    for char in text:
+        kind = char_kind(char)
+        if pieces and pieces[-1][0] == kind:
+            pieces[-1][1] += char
+        else:
+            pieces.append([kind, char])
+    return [(kind, piece) for kind, piece in pieces]
+
+#a bible reference closing a verse: the book, then chapter:verse(-verse). the book has to start
+#after a punctuation mark or a space, so a verse that merely ends in book-like characters is not cut
+REFERENCE = re.compile(r'^(?P<verse>.*?)[\s\u3000]*(?<![\u4e00-\u9fff0-9A-Za-z])'
+                       r'(?P<book>[\u4e00-\u9fff]{1,8})\s*(?P<chapter>\d+\s*[:\uff1a]\s*\d+(?:\s*[-\u2013\u2014]\s*\d+)?)\s*$')
+
+def split_reference(text):
+    """'verse text. Book 1:2-3' -> (verse text, 'Book 1:2-3'); no reference -> (text, None)"""
+    found = REFERENCE.match(text.strip())
+    if found==None or found.group('verse')=='':
+        return text.strip(), None
+    chapter = re.sub(r'\s+', '', found.group('chapter')).replace('\uff1a', ':')
+    return found.group('verse'), f"{found.group('book')} {chapter}"
+
 class makeBulletin(object):
-    top_margin = Mm(6)
-    bottom_margin = Mm(6)
+    #the margins of the polished bulletin: a quarter centimetre above, none at the foot
+    top_margin = Mm(2.5)
+    bottom_margin = Mm(0)
     left_margin = Mm(5)
     right_margin = Mm(5)
-    shade_color_code = '9CC2E5'#'6495ED'
-    #the header block (月报 line + 年度主题 line) is set in the round font, one size for both.
-    #the size is what gets nudged by hand when the header has to fit a tighter column
-    header_font = 'FZZhunYuan-M02S'
-    header_font_size = 12
+    shade_color_code = 'C6D9F1'
+    #the round face sets the right column of page 2 (see region_fonts)
+    header_font = FONT_ROUND
     #width of one of the two text columns: page width less the margins, less the gap
     #between the columns, halved. a table has to be built to this or word squeezes it
     #and the cell text wraps
     column_width = 396.8
+    #the numbered lists: the report packs its lines (at least 13pt), the prayer list is looser
     format_report = {
             'style':'List Number',
-            'font_name':'FZShuSong-Z01S',
+            'font_name':FONT_BOOK,
+            'font_size': 10,
+            'bold': False,
+            'line_spacing': 13,
+            'line_rule':'atleast',
+            'space_after':0,
+            'space_before':0,
+            'alignment':WD_ALIGN_PARAGRAPH.LEFT,
+            'font_style': 'FontReportStyle'
+    }
+    format_pray = dict(format_report, line_spacing = 14, line_rule = 'exact', space_after = 6)
+    format_body = {
+            'style':'Normal',
+            'font_name':FONT_BOOK,
             'font_size': 10,
             'bold': False,
             'line_spacing': 12,
             'space_after':0,
             'space_before':0,
             'alignment':WD_ALIGN_PARAGRAPH.LEFT,
-            'font_style': 'FontReportStyle'
-    }
-    format_body = {
-            'style':'Normal',
-            'font_name':'FZShuSong-Z01S',
-            'font_size': 10.5,
-            'bold': False,
-            'line_spacing': 10,
-            'space_after':0,
-            'space_before':0,
-            'alignment':WD_ALIGN_PARAGRAPH.LEFT,
             'font_style': 'FontBodyStyle'
     }
+    #the church name; the latin letters are set in the latin face of the type, not the round one
     format_title_big = {
             'style':'Normal',
-            'font_name':'FZZhunYuan-M02S',
+            'font_name':FONT_ROUND,
             'font_size': 24,
             'bold': True,
-            'line_spacing': 12,
-            'space_after':0,
-            'space_before':0,
+            'line_spacing': 32,
+            'space_after':2,
+            'space_before':18,
             'alignment':WD_ALIGN_PARAGRAPH.LEFT,
-            'font_style': 'FontTitleBigStyle'
+            'font_style': 'FontTitleBigStyle',
+            'latin': FONT_LATIN
     }
-    #the section headings on page 1 are set in the gothic face a point larger than the
-    #body, so they read as headings - in the book face at body size they disappear into
-    #the text under them
+    #the section headings are set in the gothic face a point larger than the body, so they read
+    #as headings - in the book face at body size they disappear into the text under them
     format_heading = {
             'style':'Normal',
-            'font_name':'FZHei-B01S',
+            'font_name':FONT_HEI,
             'font_size': 11,
             'bold': True,
             'line_spacing': 10,
-            'space_after':5,
-            'space_before':5,
+            'space_after':3,
+            'space_before':6,
             'alignment':WD_ALIGN_PARAGRAPH.LEFT,
             'font_style': 'FontHeadingStyle'
     }
@@ -143,8 +202,8 @@ class makeBulletin(object):
     #the two hard breaks cut the bulletin into three independently flowing regions:
     #page 1 (two columns), then the left and the right column of page 2
     regions = ['page1', 'col1', 'col2']
-    #the right column of page 2 - the title block down to the meetup list - is set in the
-    #round font throughout. everything before it keeps the book face each block asks for
+    #the right column of page 2 - the title block down to the bank account - is set in the
+    #round font throughout. everything before it keeps the face each block asks for
     region_fonts = {'col2': header_font}
 
     def __init__(self, year, month, font_scale=1.0, line_scale=1.0, line_scales=None):
@@ -225,39 +284,89 @@ class makeBulletin(object):
     def add_column_break(self):
         self._add_break(WD_BREAK.COLUMN)
 
+    def _set_leading(self, pg, points, rule = 'exact'):
+        """the line height of a paragraph: 'exact' or 'atleast' in points, or 'single'"""
+        pf = pg.paragraph_format
+        if rule=='single':
+            pf.line_spacing = 1.0
+            return
+        pf.line_spacing = Pt(points * self.font_scale * self.line_scale)
+        if rule=='atleast':
+            pf.line_spacing_rule = WD_LINE_SPACING.AT_LEAST
+
+    @staticmethod
+    def _set_fonts(run, latin, east):
+        rfonts = run._r.get_or_add_rPr().get_or_add_rFonts()
+        for attr in ('ascii', 'hAnsi', 'cs'):
+            rfonts.set(qn(f'w:{attr}'), latin)
+        rfonts.set(qn('w:eastAsia'), east)
+
+    def write_text(self, pg, text, face, size, bold = None, latin = None, style = None):
+        """put text into a paragraph, one run per font it needs
+
+        `face` sets the chinese text, and the latin letters and digits too unless `latin` names
+        another face. the euro sign is always set in the latin face of the type, the umlauts in
+        arial (the founder fonts have none), and the icons in the icon font.
+        """
+        for kind, piece in split_kinds(text):
+            run = pg.add_run(piece, style = style) if style!=None else pg.add_run(piece)
+            run.font.size = Pt(size)
+            run.font.bold = bold
+            if kind=='icon':
+                self._set_fonts(run, FONT_ICON, FONT_THIN)
+                run.font.bold = None
+            elif kind=='euro':
+                self._set_fonts(run, FONT_LATIN, face)
+            elif kind=='umlaut':
+                self._set_fonts(run, FONT_UMLAUT, face)
+            else:
+                self._set_fonts(run, latin if latin!=None else face, face)
+
     def add_paragraphs(self, par_text_list, format, **kwargs):
+        """one paragraph per text; returns the paragraphs. `line_rule` is 'exact' (default),
+        'atleast' or 'single'; 'fixed_font' keeps the font the format names even in the
+        region that is set in another one"""
         format = copy.copy(format)
         format.update(kwargs)
-        format['font_size'] = format['font_size'] * self.font_scale
-        format['line_spacing'] = format['line_spacing'] * self.font_scale * self.line_scale
+        size = format['font_size'] * self.font_scale
         #the space above and below a paragraph is leading like any other, so it rides the
         #region's scale too - left fixed it would be height the fitter cannot give back,
         #and every point of that is a point it can no longer use to fill the column
         space_after = format['space_after'] * self.line_scale
         space_before = format['space_before'] * self.line_scale
+        face = format['font_name'] if format.get('fixed_font') else self.font_for_region(format['font_name'])
+        paragraphs = []
         for each in par_text_list:
             pg = self.doc.add_paragraph(style = format['style'])
-            pg.paragraph_format.line_spacing = Pt(format['line_spacing'])
+            self._set_leading(pg, format['line_spacing'], format.get('line_rule', 'exact'))
             pg.paragraph_format.space_after = Pt(space_after)
             pg.paragraph_format.space_before = Pt(space_before)
             pg.paragraph_format.alignment = format['alignment']
             _each = each.rsplit('+')
             for idx, each_item in enumerate(_each):
-                run = pg.add_run(each_item, style = format['font_style'])
-                run.font.name = 'Times New Roman'
-                run._element.rPr.rFonts.set(qn('w:eastAsia'), self.font_for_region(format['font_name']))
-                run.font.size = Pt(format['font_size'])
-                # first segment is bold when '+' is used as bold/normal separator
-                if idx == 0 and len(_each) > 1:
-                    run.font.bold = True
-                else:
-                    run.font.bold = format['bold']
+                #first segment is bold when '+' is used as bold/normal separator
+                bold = True if idx==0 and len(_each) > 1 else format['bold']
+                self.write_text(pg, each_item, face, size, bold, latin = format.get('latin'), style = format['font_style'])
+            paragraphs.append(pg)
+        return paragraphs
 
-    def add_table(self, font_size, content = [[]], row_base = True, alignments = WD_ALIGN_PARAGRAPH.CENTER,style = 'Table Grid', borders = {'left':False,'right':False,'up':False,'down':False}, row_height_factor=1.5, bold_cols=None, bold_rows=None, row_spans=None, bold_cols_by_row=None, col_widths=None, valign=None, outer_sides_only=False):
+    def first_col_widths(self, cols, first = 63.55):
+        """a narrow label column and the rest of the columns of equal width"""
+        if cols<2:
+            return [self.column_width]
+        return [first] + [(self.column_width - first)/(cols-1)]*(cols-1)
+
+    def add_table(self, font_size, content = [[]], row_base = True, alignments = WD_ALIGN_PARAGRAPH.CENTER,style = 'Table Grid', borders = {'left':False,'right':False,'up':False,'down':False}, bold_cols=None, bold_rows=None, row_spans=None, bold_cols_by_row=None, col_widths=None, valign=None, outer_sides_only=False, font_name=FONT_BOOK, latin=None, line_spacing=12, row_heights=12, row_sizes=None, row_alignments=None, total_width=None, table_alignment=None):
+        """a table built from strings
+
+        row_heights is one height (pt) for every row or a list with one per row - a minimum,
+        a row grows with its text. row_sizes / row_alignments override the font size and the
+        alignment of single rows ({row: value}). total_width is what col_widths adds up to
+        (default: the whole column).
+        """
         assert type(content)==list, "The content of table must be in a list form"
         assert len(content)>0, "There is nothing to fill the table"
         assert len(content[0])>0, "Column or row content is empty"
-        font_size = font_size * self.font_scale
         if row_base:
             rows = len(content)
             cols = len(content[0])
@@ -271,20 +380,25 @@ class makeBulletin(object):
         #python-docx builds the table as wide as the whole text area, which is twice the
         #column it has to live in -> every table is pinned to the real column width, so it
         #spans the column exactly instead of being squeezed or left short of the edge
+        total = total_width if total_width!=None else self.column_width
         if col_widths==None:
-            col_widths = [self.column_width/cols]*cols
+            col_widths = [total/cols]*cols
         assert len(col_widths)==cols, 'one width is needed per grid column'
         #col_widths only says how the columns relate to each other - rescale them so the
-        #table spans the column exactly whatever numbers were handed in
-        col_widths = [each*self.column_width/sum(col_widths) for each in col_widths]
+        #table spans `total` exactly whatever numbers were handed in
+        col_widths = [each*total/sum(col_widths) for each in col_widths]
         tb.autofit = False
         for gridCol, each in zip(tb._tbl.find(qn('w:tblGrid')).findall(qn('w:gridCol')), col_widths):
             gridCol.set(qn('w:w'), str(Pt(each).twips))
+        if table_alignment!=None:
+            tb.alignment = table_alignment
         if type(alignments)!=list:
             alignments = [alignments]*cols
         else:
             assert len(alignments)==cols, 'Not enough alignment signatures!'
-        #tb.autofit = True
+        row_sizes = row_sizes if row_sizes!=None else {}
+        row_alignments = row_alignments if row_alignments!=None else {}
+        face = self.font_for_region(font_name)
         for i in range(rows):
             if row_base:
                 row_content = content[i]
@@ -312,8 +426,10 @@ class makeBulletin(object):
             #rows shorter than the header row -> pad with blanks so the table still builds
             if len(row_content)<len(cell_slots):
                 row_content = list(row_content) + ['']*(len(cell_slots)-len(row_content))
-            tb.rows[i].height = Pt(font_size * row_height_factor * self.line_scale)
+            height = row_heights[i] if type(row_heights)==list else row_heights
+            tb.rows[i].height = Pt(height * self.line_scale)
             cells = tb.rows[i].cells
+            size = row_sizes.get(i, font_size) * self.font_scale
             for j, slot in enumerate(cell_slots):
                 if outer_sides_only:
                     #rule only down the two outer edges of the table, not between columns
@@ -323,7 +439,6 @@ class makeBulletin(object):
                 else:
                     cell_borders = borders
                 set_cell_border(cells[slot], **cell_borders)
-                cells[slot].text = row_content[j]
                 if valign!=None:
                     cells[slot].vertical_alignment = valign
                 #a merged cell is as wide as all the grid columns it covers
@@ -331,21 +446,29 @@ class makeBulletin(object):
                 is_bold = ((bold_cols is not None and j in bold_cols) or
                            (bold_rows is not None and i in bold_rows) or
                            (bold_cols_by_row is not None and j in bold_cols_by_row.get(i, [])))
-                for pg in cells[slot].paragraphs:
-                    pg.paragraph_format.line_spacing = Pt(font_size * 1.2 * self.line_scale)
-                    pg.alignment = alignments[j]
-                    for run in pg.runs:
-                        run.font.name = 'Times New Roman'
-                        run._element.rPr.rFonts.set(qn('w:eastAsia'), self.font_for_region("FZShuSong-Z01S"))
-                        run.font.size = Pt(font_size)
-                        run.font.bold = is_bold
+                #merging leaves the paragraphs of the merged cells behind: keep one, empty
+                pgs = cells[slot].paragraphs
+                for extra in pgs[1:]:
+                    extra._p.getparent().remove(extra._p)
+                pg = pgs[0]
+                for run in pg.runs:
+                    run._r.getparent().remove(run._r)
+                self.write_text(pg, row_content[j], face, size, is_bold, latin = latin)
+                self._set_leading(pg, line_spacing, 'exact')
+                pg.alignment = row_alignments.get(i, alignments[j])
         return tb
 
     def _shade_cell(self, cell, fill=None, color=None):
 
         if fill:
-            shading_elm = parse_xml(r'<w:shd {} w:fill="{}"/>'.format(nsdecls('w'), fill))
-            cell._tc.get_or_add_tcPr().append(shading_elm)
+            shading_elm = parse_xml(r'<w:shd {} w:val="clear" w:color="auto" w:fill="{}"/>'.format(nsdecls('w'), fill))
+            tcPr = cell._tc.get_or_add_tcPr()
+            #the schema wants the shading before the vertical alignment
+            valign = tcPr.find(qn('w:vAlign'))
+            if valign is not None:
+                valign.addprevious(shading_elm)
+            else:
+                tcPr.append(shading_elm)
 
         if color:
             for p in cell.paragraphs:
@@ -436,7 +559,7 @@ class makeBulletin(object):
     def add_finance_table(self, table_data):
         assert type(table_data)==dict, 'The table data has to be given in dict format'
         assert 'income' in table_data and 'expanse' in table_data and 'summary' in table_data, "The table data must have three keys: income and expanse and summary. One or both are missing"
-        self.add_paragraphs(['财务报告（单位：EUR）'],self.format_title_big, font_size=12)
+        self.add_paragraphs(['财务报告（单位：EUR）'], self.format_heading, line_spacing = 16)
         income_end = len(table_data['income'])
         #one table on a 4 column grid: the income/expense lines take two cells of two
         #columns each, the summary rows underneath take all four
@@ -445,16 +568,9 @@ class makeBulletin(object):
         if len(table_data['summary'])<2:
             #no year-to-date row in the content file - leave the placeholder to fill by hand
             summary = summary+[["202？（?-?月)年度",'?? €','?? €','?? €']]
-        #the label side takes the wider share: the longest entry ('奉献 OMF 葛美恩传道德语青少年
-        #福音事工') has to stay on one line, while the amounts are short
-        row_spans = [[2,2]]*len(main) + [[1,1,1,1]]*len(summary)
-        alignments = [WD_TABLE_ALIGNMENT.LEFT,WD_TABLE_ALIGNMENT.RIGHT,WD_TABLE_ALIGNMENT.RIGHT,WD_TABLE_ALIGNMENT.RIGHT]
-        tb = self.add_table(font_size=10, content=main+summary, alignments=alignments,borders = {'left':False,'right':False,'up':False,'down':False}, row_spans=row_spans, bold_rows=[0, income_end+1, len(main)], col_widths=[105, 100, 96, 95.8])
         month = self.month
         pre_month = month - 1 if month!=1 else 12
         year_pre_month = self.year if month!=1 else self.year - 1
-        self.add_spacing(3)
-        self.add_spacing(3)
         footnote = table_data.get('footnote', {})
         #the figures are quoted as of the last day of the month the report covers
         last_day = calendar.monthrange(year_pre_month, pre_month)[1]
@@ -466,14 +582,28 @@ class makeBulletin(object):
         build_in, build_out, build_rest = _amounts('fund_building', 3)
         seminary_out, seminary_rest = _amounts('fund_seminary', 2)
         mission_rest, = _amounts('fund_mission', 1)
-        self.add_paragraphs([f'截止到{year_pre_month}年{pre_month}月，教会主要账户（不含各类基金）累计收支赤字为 {deficit} 欧，请弟兄姊妹为此在祷告中纪念，我们相信  神会有预备。'], format=self.format_body, font_size = 9, bold = True, alignment=WD_ALIGN_PARAGRAPH.LEFT)
-        self.add_spacing(3)
-        self.add_paragraphs([f'* 堂址维护基金：至{pre_month}月{last_day}日止，总进为{build_in}欧，总支为{build_out}欧，结余为{build_rest}欧。\
-                             \n* 神学教育基金：支持 CCG Bremen 神学生支出 {seminary_out} 欧，至{pre_month}月{last_day}日止，结余为{seminary_rest}欧。 \n* 教会宣教广传事工基金：至 {pre_month} 月 {last_day} 日止，结余 {mission_rest} 欧。'], format=self.format_body, font_size = 9, alignment=WD_ALIGN_PARAGRAPH.LEFT)
-        self.add_spacing(3)
+        #the deficit is the last row of the table, across all four columns
+        deficit_text = f'截止到{year_pre_month}年{pre_month}月，教会主要账户（不含各类基金）累计收支赤字为 {deficit} 欧，请弟兄姊妹为此在祷告中纪念，我们相信  神会有预备。'
+        content = main + summary + [[deficit_text]]
+        last = len(content) - 1
+        row_spans = [[2,2]]*len(main) + [[1,1,1,1]]*len(summary) + [[4]]
+        alignments = [WD_ALIGN_PARAGRAPH.LEFT,WD_ALIGN_PARAGRAPH.RIGHT,WD_ALIGN_PARAGRAPH.RIGHT,WD_ALIGN_PARAGRAPH.RIGHT]
+        #the first cell of the month and year rows is bold like the headers
+        bold_cols_by_row = {len(main)+1+k: [0] for k in range(len(summary)-1)}
+        #the label side takes the wider share: the longest entry ('奉献 OMF 葛美恩传道德语青少年
+        #福音事工') has to stay on one line, while the amounts are short
+        self.add_table(font_size=10, content=content, alignments=alignments, borders = {'left':False,'right':False,'up':False,'down':False},
+                       row_spans=row_spans, bold_rows=[0, income_end+1, len(main), last], bold_cols_by_row=bold_cols_by_row,
+                       col_widths=[134.7, 127.3, 70.9, 63.4], row_heights=[12.75]*last + [14.65],
+                       row_sizes={last: 9}, row_alignments={last: WD_ALIGN_PARAGRAPH.JUSTIFY})
+        self.add_paragraphs([f'* 堂址维护基金：至{pre_month}月{last_day}日止，总进为{build_in}欧，总支为{build_out}欧，结余为{build_rest}欧。 \n'
+                             f'* 神学教育基金：支持 CCG Bremen 神学生支出 {seminary_out} 欧，至{pre_month}月{last_day}日止，结余为{seminary_rest}欧。 \n'
+                             f'* 教会宣教广传事工基金：至 {pre_month} 月 {last_day} 日止，结余 {mission_rest} 欧。'],
+                            format=self.format_body, font_size = 9, latin = FONT_LATIN, alignment=WD_ALIGN_PARAGRAPH.LEFT)
 
     def add_corresponding_table(self):
-        self.add_paragraphs(['教会牧者执事联络电话'],self.format_title_big, font_size = 12)
+        #the whatsapp qr code hangs off this heading (see add_whatsapp_info_table)
+        self._contact_heading = self.add_paragraphs(['教会牧者执事联络电话'], self.format_heading, font_size = 10.5, line_spacing = 12)[0]
         table_content = [
                         ['吴振忠牧师温淑芳师母','04068860416','管惠萍牧师','04076900694'],
                         ['校园事工宣教士吴雨洁','015753937836','青少年事工宣教士葛美恩'],
@@ -481,71 +611,82 @@ class makeBulletin(object):
                         ['秘　书','王泽宇弟兄','015735390792','服务组','余余子姊妹','01794638359'],
                         ['礼拜组','李　帆弟兄','017670728016','教育组','王　榛弟兄','01796843477'],
                         ['图书组','黄罗佳弟兄','017660470014','福音事工组','刘朗朗弟兄','017664073888'],
-                        ['管堂组','周　斌弟兄','01796737203','x','x','x'],
+                        ['管堂组','周　斌弟兄','01796737203','','',''],
         ]
-        #one table on a 7 column grid - the pastor rows and the deacon rows hold a
+        #one table on a 6 column grid - the pastor rows and the deacon rows hold a
         #different number of cells, so each row gets its own grid spans
-        row_spans = [[2,1,2,2],[2,1,4]] + [[1,1,1,1,2,1]]*(len(table_content)-2)
+        row_spans = [[2,1,2,1],[2,1,3]] + [[1,1,1,1,1,1]]*(len(table_content)-2)
         bold_cols_by_row = {0:[0,2], 1:[0,2]}
         for i in range(2, len(table_content)):
             bold_cols_by_row[i] = [0,3]
         bold_cols_by_row[len(table_content)-1] = [0]
         #name columns wide enough that '邵　颢弟兄' does not break over two lines
-        col_widths = [58.8, 58.8, 89.3, 58.7, 31.0, 27.7, 89.4]
-        self.add_table(font_size = 9, content = table_content, alignments=WD_TABLE_ALIGNMENT.LEFT,borders = {'left':False,'right':False,'up':False,'down':False}, row_spans=row_spans, bold_cols_by_row=bold_cols_by_row, col_widths=col_widths)
+        col_widths = [56.1, 56.15, 85.75, 63.7, 56.6, 77.8]
+        self.add_table(font_size = 9, content = table_content, alignments=WD_ALIGN_PARAGRAPH.LEFT,borders = {'left':False,'right':False,'up':False,'down':False}, row_spans=row_spans, bold_cols_by_row=bold_cols_by_row, col_widths=col_widths, font_name=FONT_HEI, row_heights=8)
 
     def add_whatsapp_info_table(self):
-        #the qr code hangs off the right of the table, level with the two text lines
-        self.add_floating_picture(self.qr_file, 46.7, 48.0, off_x=338, off_y=2, name='qr_whatsapp')
-        contents = [['欢迎大家加入教会的WhatsApp 通知群组'],['bit.ly/ccgh-whatsapp 获得更多信息 ']]
-        self.add_table(font_size=10, content = contents, alignments=WD_TABLE_ALIGNMENT.LEFT,borders = {'left':False,'right':False,'up':False,'down':False})
+        #the qr code hangs off the contact list heading, level with the two text lines below
+        heading = getattr(self, '_contact_heading', None)
+        if heading!=None:
+            self.add_floating_picture(self.qr_file, 52.9, 54.4, off_x=329.7, off_y=97.9, name='qr_whatsapp', paragraph=heading)
+        else:
+            self.add_floating_picture(self.qr_file, 52.9, 54.4, off_x=329.7, off_y=2, name='qr_whatsapp')
+        contents = [['欢迎大家加入教会的WhatsApp 通知群组'],['bit.ly/ccgh-whatsapp 获得更多信息']]
+        self.add_table(font_size=10, content = contents, alignments=WD_ALIGN_PARAGRAPH.LEFT,borders = {'left':False,'right':False,'up':False,'down':False}, font_name=FONT_ROUND, col_widths=[283.2], total_width=283.2, row_heights=20.25)
 
     def add_lesson_table(self):
-        #the facebook page is marked with its own logo - there is no emoji for it, so a
-        #placeholder rides through the table build and is swapped for the image after
+        #the icons are characters of the icon font, so they ride through the table as text
         contents = [
-            ['🏠Dulsberg-Süd 26, 22049 Hamburg','成人主日学','每周日上午09:00'],
-            ['🚉乘 U1 至 Straßburger Str. 站下车，','主日崇拜','每周日上午10:30'],
-            [' 步行十分钟即至。','幼儿主日学','每周日上午10:30'],
-            [f'🌍ccg-ham.de {self.icon_token}ccg.hamburg','儿童主日学','每周日上午10:30'],
-            ['🏛chinese-library.de','少年主日学','每周日上午10:30']
+            [f"{ICONS['home']}  Dulsberg-Süd 26, 22049 Hamburg",'成人主日学','每周日上午9:00'],
+            [f"{ICONS['train']}  乘 U1 至 Straßburger Str. 站下车，",'主日崇拜','每周日上午10:30'],
+            ['步行十分钟即至。','幼儿主日学','每周日上午10:30'],
+            [f"{ICONS['globe']}  ccg-ham.de {ICONS['facebook']} ccg.hamburg",'儿童主日学','每周日上午10:30'],
+            [f"{ICONS['book']}  chinese-library.de",'少年主日学','每周日上午10:30']
         ]
-        tb = self.add_table(font_size= 10, content = contents, alignments=WD_TABLE_ALIGNMENT.LEFT,borders = {'left':False,'right':False,'up':False,'down':False}, bold_cols=[1])
-        self.replace_token_with_image(tb.rows[3].cells[0], self.facebook_file, height=9)
+        self.add_table(font_size= 10, content = contents, alignments=WD_ALIGN_PARAGRAPH.LEFT,borders = {'left':False,'right':False,'up':False,'down':False}, bold_cols=[1], font_name=FONT_ROUND, col_widths=[212.4, 91.6, 91.55], total_width=395.55, row_heights=12.6)
+
+    #title, when, contact, and where (street, station) for the meetings that have a place
+    meetups = [
+        ('福音性查经', '每周五19:30 （实体）', '联络：吴振忠牧师（688 604 16）', ('Dulsberg-Süd 26', 'U1 Straßburger Str.')),
+        ('线上查经班', '每月第二、四个周三19:30 （线上ZOOM）', '联络：管惠萍牧师（769 006 94）', None),
+        ('长青团契', '每月第一、三个周五10:00-14:00', '联络：吴振忠牧师（688 604 16）', ('Blumenau 29', 'U1 Wartenau')),
+        ('青年团契', '每月周六14:00-16:00 （实体）', '联络：刘朗朗弟兄（017664073888）', ('Dulsberg-Süd 26', 'U1 Straßburger Str.')),
+        ('伉俪团契', '每月第二个周六14:00-16:30 （实体）', '联络：黄罗佳弟兄、杨琪姊妹（017660470014）  陈玮弟兄、蔡文彦姊妹（015142674175）  张勇弟兄、黄多姊妹（017623606936）', None),
+        ('妈妈小组', '每月第一、三个周五晚20:30-22:00 （线上ZOOM）', '联络：徐圣佳姊妹（017670728041）', ('Dulsberg-Süd 26', 'U1 Straßburger Str.')),
+    ]
 
     def add_meetup_info(self):
-        #dotted rule separating the lesson table from the meetup list
-        self.add_paragraphs(['…'*47], format = self.format_body, font_name = 'SimSun')
-        contents = ['福音性查经+    每周五19:30 （实体）',
-        '联络：吴振忠牧师（688 604 16）   ⚓Dulsberg-Süd 26    🚉U1 Straßburger Str.',
-        '',
-        '线上查经班+    每月第二、四个周三19:30 （线上ZOOM）',
-        '联络：管惠萍牧师（769 006 94）',
-        '',
-        '长青团契+\t     每月第一、三个周五10:00-14:00',
-        '联络：吴振忠牧师（688 604 16）   ⚓Blumenau 29   🚉U1 Wartenau',
-        '',
-        '青年团契+\t     每月周六14:00-16:00 （实体）',
-        '联络：刘朗朗弟兄（017664073888）    ⚓Dulsberg-Süd 26   🚉U1 Straßburger Str.',
-        '',
-        '伉俪团契+\t     每月第二个周六14:00-16:30 （实体）',
-        '联络：黄罗佳弟兄、杨琪姊妹（017660470014） 陈玮弟兄、蔡文彦姊妹（015142674175） 张勇弟兄、黄多姊妹（017623606936）',
-        '',
-        '妈妈小组+\t     每月第一、三个周五晚20:30-22:00 （线上ZOOM）',
-        '联络：徐圣佳姊妹（017670728041）   ⚓Dulsberg-Süd26    🚉U1 Straßburger Str.',
-        '',
-        '🎦Zoom ID: 5861908437，会议室密码: 903600']
-        self.add_paragraphs(contents, format = self.format_body, line_spacing = 12)
+        #dotted rule separating the lesson table from the meetup list, in the book face
+        self.add_paragraphs(['…'*36], format = self.format_body, bold = True, line_rule = 'single', fixed_font = True)
+        face = self.font_for_region(FONT_ROUND)
+        size = 10 * self.font_scale
+        for n, (title, when, contact, place) in enumerate(self.meetups):
+            #the title in bold, then the time on the same line and the contact on the next;
+            #meetings with a place close the contact line with street and station
+            pg = self.doc.add_paragraph()
+            self._set_leading(pg, 12)
+            pg.paragraph_format.space_before = Pt(0 if n==0 else 3.6 * self.line_scale)
+            pg.paragraph_format.space_after = Pt(0)
+            self.write_text(pg, title, face, size, True)
+            text = f'\t{when}\n{contact}'
+            if place!=None:
+                text = text + f"\t{ICONS['marker']} {place[0]}\t{ICONS['exit']} {place[1]}"
+            self.write_text(pg, text, face, size, False)
+        self.add_paragraphs([''], format = self.format_body, line_spacing = 1, space_before = 6)
+        self.add_paragraphs([f"{ICONS['group']} Zoom ID: 5861908437，会议室密码: 903600"], format = self.format_body, line_rule = 'single')
 
     def add_preach_table(self, contents):
-        #append icon at the beginning place
+        #append the icons at the beginning place
         if len(contents)==4:
-            contents = [['📅']+contents[0],\
-                        ['✒️']+contents[1],\
-                        ["🤵"]+contents[2],\
-                        ['🏷️']+contents[3]]
-        #ruled top and bottom, plus a line down each outer edge - nothing between columns
-        tb = self.add_table(font_size= 10, content = contents, alignments=WD_TABLE_ALIGNMENT.CENTER,borders = {'left':True,'right':True,'up':True,'down':True}, outer_sides_only=True, valign=WD_ALIGN_VERTICAL.CENTER)
+            icons = [ICONS['calendar'], ICONS['edit'], ICONS['user'], ICONS['bookmark']]
+            contents = [[icon]+row for icon, row in zip(icons, contents)]
+        #the icon column is narrow, the dates share the rest. ruled above and below every row,
+        #no vertical lines at all
+        cols = len(contents[0])
+        icon_width, width = 28.1, 393.4
+        col_widths = [icon_width] + [(width - icon_width)/(cols-1)]*(cols-1) if cols>1 else [width]
+        tb = self.add_table(font_size= 10, content = contents, alignments=WD_ALIGN_PARAGRAPH.CENTER,borders = {'left':False,'right':False,'up':True,'down':True}, valign=WD_ALIGN_VERTICAL.CENTER,
+                            font_name=FONT_ROUND, col_widths=col_widths, total_width=width, row_heights=[20, 34.2, 20, 28.4], table_alignment=WD_TABLE_ALIGNMENT.CENTER)
         self.shade_row(tb, 0, self.shade_color_code, None)
         self.shade_row(tb, 2, self.shade_color_code, None)
 
@@ -556,61 +697,63 @@ class makeBulletin(object):
                     ['✝️','约书亚记\n24:14-18','传道书\n12:9-14','路加福音\n9:10-17','腓立比书\n1:1-27','诗篇130, \n131']]
         self.add_preach_table(contents)
 
-    def add_header_info(self,contents = ['年度主题：复兴我灵、更新我心','我要使他们有合一的心，也要将新灵放在他们里面，又从他们肉体中除掉石心，赐给他们肉心，使他们顺从我的律例，谨守遵行我的典章。他们要作我的子民，我要作他们的　神。							以西结书11 : 19-20']):
+    def add_header_info(self,contents = []):
         year, month = self.year, self.month
         year_next_month = year if month!=12 else year + 1
         next_month = month + 1 if month!=12 else 1
-        self.add_paragraphs( ['德国汉堡华人基督教会'], format=self.format_title_big, font_size = 24, space_before=20, space_after = 2)
-        #logo sits top right of the column, level with the church name. the offset is
-        #measured from the title paragraph, and has to leave the top of the image on the
-        #page - any further up and the printer clips it
-        self.add_floating_picture(self.logo_file, 55.4, 53.5, off_x=331, off_y=-12, name='ccg_logo')
-        self.add_paragraphs( [f'{year_next_month}年{next_month}月份月报'], format=self.format_body, font_name = self.header_font, font_size = self.header_font_size, space_before =8, space_after =2)
+        title = self.add_paragraphs( ['德国汉堡华人基督教会'], format=self.format_title_big)[0]
+        #logo sits top right of the column, level with the church name
+        self.add_floating_picture(self.logo_file, 68.2, 65.85, off_x=319.5, off_y=4.85, name='ccg_logo', paragraph=title)
+        self.add_paragraphs( [f'{year_next_month}年{next_month}月份月报'], format=self.format_body, font_size = 11, line_rule = 'single', space_before = 4, space_after = 4)
         #the YearScripture section holds the theme on the first line and the verse on the second
         theme = contents[0] if len(contents)>0 else ''
         verse = contents[1] if len(contents)>1 else ''
         if theme:
             #the db record often carries the '年度主题：' prefix already -> don't print it twice
             theme = theme[len('年度主题：'):] if theme.startswith('年度主题：') else theme
-            self.add_paragraphs( [f'年度主题：{theme}'], format=self.format_body, font_name = self.header_font, font_size = self.header_font_size,space_after = 2, space_before = 5)
+            self.add_paragraphs( [f'年度主题：{theme}'], format=self.format_body, font_size = 11, line_rule = 'single', space_before = 2, space_after = 6)
         if verse:
             self.add_year_scripture_box(verse)
+        self.add_spacing(6)
 
     #a table cell can only have square corners, so the year verse goes in a rounded
-    #rectangle shape instead. arcsize is in 1/65536 of the shorter side
+    #rectangle shape instead. arcsize is in 1/65536 of the shorter side (10923 = the 1/6 of
+    #word's own rounded rectangle). the verse is on the first line, its reference on the
+    #second, at the right
     verse_box_xml = (
         '<w:p {nsdecls} xmlns:v="urn:schemas-microsoft-com:vml">'
         '<w:pPr><w:spacing w:before="0" w:after="0"/></w:pPr><w:r><w:pict>'
         '<v:roundrect style="width:{width}pt;height:{height}pt;mso-fit-shape-to-text:t"'
-        ' arcsize="{arcsize}f" fillcolor="white" strokecolor="black" strokeweight=".5pt">'
-        '<v:textbox inset="6pt,4pt,6pt,4pt"><w:txbxContent>'
-        '<w:p><w:pPr><w:spacing w:before="0" w:after="0" w:line="{line}" w:lineRule="exact"/></w:pPr>'
-        '<w:r><w:rPr><w:rFonts w:ascii="Times New Roman" w:hAnsi="Times New Roman"'
-        ' w:eastAsia="{font}"/><w:sz w:val="{half_pt}"/></w:rPr>'
-        '<w:t xml:space="preserve">{verse}</w:t></w:r></w:p>'
-        '</w:txbxContent></v:textbox></v:roundrect></w:pict></w:r></w:p>')
+        ' arcsize="10923f" fillcolor="white" strokecolor="black" strokeweight=".5pt">'
+        '<v:textbox inset="7.2pt,3.6pt,7.2pt,3.6pt"><w:txbxContent>{lines}</w:txbxContent></v:textbox>'
+        '</v:roundrect></w:pict></w:r></w:p>')
+    verse_line_xml = (
+        '<w:p><w:pPr><w:spacing w:before="0" w:after="0" w:line="240" w:lineRule="auto"/>'
+        '<w:jc w:val="{align}"/></w:pPr>'
+        '<w:r><w:rPr><w:rFonts w:ascii="{font}" w:hAnsi="{font}" w:cs="{font}" w:eastAsia="{font}"/>'
+        '<w:sz w:val="{half_pt}"/><w:szCs w:val="{half_pt}"/></w:rPr>'
+        '<w:t xml:space="preserve">{text}</w:t></w:r></w:p>')
 
-    def add_year_scripture_box(self, verse, font_size = 10, spacing = 4):
-        """the year verse, in a rounded box with a little air above and below"""
-        self.add_spacing(spacing)
+    def add_year_scripture_box(self, verse, font_size = 10):
+        """the year verse, in a rounded box; its reference closes the box at the right"""
+        text, reference = split_reference(verse)
+        font = self.font_for_region(FONT_ROUND)
+        lines = [self.verse_line_xml.format(align='left', font=font, half_pt=int(font_size*2), text=escape(text))]
+        if reference!=None:
+            lines.append(self.verse_line_xml.format(align='right', font=font, half_pt=int(font_size*2), text=escape(reference)))
         box = self.verse_box_xml.format(nsdecls=nsdecls('w'),
-                                        width=round(self.column_width-6, 1),
-                                        height=round(font_size*2.2, 1),
-                                        arcsize=8000,
-                                        line=int(font_size*1.4*20*self.line_scale),
-                                        font=self.font_for_region(self.format_body['font_name']),
-                                        half_pt=int(font_size*2),
-                                        verse=escape(verse))
+                                        width=394.2,
+                                        height=39,
+                                        lines=''.join(lines))
         #add_paragraph puts the element in the right place (before the sectPr); swap the
         #empty paragraph for the shape once it is parked there
         anchor = self.doc.add_paragraph()._p
         anchor.addprevious(parse_xml(box))
         anchor.getparent().remove(anchor)
-        self.add_spacing(spacing)
 
     def add_report(self, contents):
-        self.add_paragraphs(['教会通讯'],format = self.format_heading)
-        self.add_paragraphs(contents, format = self.format_report, line_spacing = 15)
+        self.add_paragraphs(['教会通讯'],format = self.format_heading, space_after = 2)
+        self.add_paragraphs(contents, format = self.format_report)
 
     #how far the numbered lists are indented, in twips, matching the polished bulletins.
     #word's own default for 'List Number' is 360
@@ -668,9 +811,9 @@ class makeBulletin(object):
         return new_id
 
     def add_pray_list(self, contents):
-        self.add_paragraphs(['感恩、代祷事项'],format = self.format_heading)
+        self.add_paragraphs(['感恩、代祷事项'],format = self.format_heading, space_after = 5)
         first = len(self.doc.paragraphs)
-        self.add_paragraphs(contents, format = self.format_report)
+        self.add_paragraphs(contents, format = self.format_pray)
         num_id = self.restart_list_numbering()
         if num_id!=None:
             for pg in self.doc.paragraphs[first:]:
@@ -679,48 +822,62 @@ class makeBulletin(object):
                     f'<w:numId w:val="{num_id}"/></w:numPr>'))
 
     def add_monthly_scripture(self, contents):
-        self.add_paragraphs(['†每月金句'],format = self.format_body, font_size = 12, bold = True)
-        self.add_spacing(3)
-        self.add_paragraphs(contents, format = self.format_body, font_size = 10)
+        #the heading: a dagger and the title, in the brush face
+        heading = self.doc.add_paragraph()
+        self._set_leading(heading, 18)
+        heading.paragraph_format.space_before = Pt(5 * self.line_scale)
+        heading.paragraph_format.space_after = Pt(12 * self.line_scale)
+        size = 12 * self.font_scale
+        dagger = heading.add_run('†')
+        dagger.font.size, dagger.font.bold = Pt(size), True
+        self._set_fonts(dagger, 'Trebuchet MS', FONT_TITLE)
+        title = heading.add_run('每月金句')
+        title.font.size, title.font.bold = Pt(size), True
+        self._set_fonts(title, FONT_TITLE, FONT_TITLE)
+        #the verse, and its reference on a line of its own at the right
+        reference = None
+        if len(contents)>0:
+            contents = list(contents)
+            contents[-1], reference = split_reference(contents[-1])
+        verse_format = dict(self.format_body, line_spacing = 14, space_before = 5, font_size = 10, latin = FONT_LATIN)
+        self.add_paragraphs(contents, format = verse_format)
+        if reference!=None:
+            self.add_paragraphs([reference], format = verse_format, alignment = WD_ALIGN_PARAGRAPH.RIGHT)
         
     def add_monthly_service_table(self, contents):
         self.add_paragraphs(['主日崇拜服事表'],format = self.format_heading)
-        tb = self.add_table(font_size=10, content=contents,borders = {'left':True,'right':True,'up':True,'down':True}, bold_cols=[0], bold_rows=[0], valign=WD_ALIGN_VERTICAL.CENTER)
+        tb = self.add_table(font_size=10, content=contents,borders = {'left':True,'right':True,'up':True,'down':True}, bold_cols=[0], bold_rows=[0], valign=WD_ALIGN_VERTICAL.CENTER, col_widths=self.first_col_widths(len(contents[0])), row_heights=14)
         for i in range(1, len(contents),2):
             self.shade_row(tb, i, self.shade_color_code, '000000')
 
     def add_last_month_record_table(self, offering_attendence_content, bible_study_attendence_content):
-        self.add_paragraphs(['奉献纪录，主日及各查经小组出席人数'],format = self.format_heading)
-        tb = self.add_table(font_size=10, content=offering_attendence_content,borders = {'left':True,'right':True,'up':True,'down':True}, bold_cols=[0], bold_rows=[0])
+        self.add_paragraphs(['奉献纪录，主日及各查经小组出席人数'],format = self.format_heading, line_spacing = 14, space_after = 6)
+        tb = self.add_table(font_size=10, content=offering_attendence_content,borders = {'left':True,'right':True,'up':True,'down':True}, bold_cols=[0], valign=WD_ALIGN_VERTICAL.CENTER, col_widths=self.first_col_widths(len(offering_attendence_content[0])), row_heights=16.35)
         self.shade_row(tb, 0, self.shade_color_code, '000000')
         self.add_spacing(5)
-        tb = self.add_table(font_size=10, content=bible_study_attendence_content,borders = {'left':True,'right':True,'up':True,'down':True}, bold_cols=[0], bold_rows=[0])
+        tb = self.add_table(font_size=10, content=bible_study_attendence_content,borders = {'left':True,'right':True,'up':True,'down':True}, bold_cols=[0], valign=WD_ALIGN_VERTICAL.CENTER, col_widths=self.first_col_widths(len(bible_study_attendence_content[0]), 61), row_heights=14.55)
         self.shade_row(tb, 0, self.shade_color_code, '000000')
 
-    #the account itself is set a size larger than the note about the payment codes
-    bank_lines = [('教会奉献账号 户名 CCG Hamburg e.V.银行 Ev. Kreditgenossenschaft e.G.', 11),
-                  ('IBAN DE73 5206 0410 0006 6031 30     BIC/SWIFT GENODEF1EK1', 11),
-                  ('汇款特别奉献请在汇款目的栏填写相应的两位数字代码（不填表示为一般奉献）', 10),
-                  ('00 建堂基金 / 02 神学教育基金 / 12 吕贝克查经班', 10)]
-
-    def add_bank_info(self, spacing = 4):
-        #one shaded cell holding the four lines, each written on its own so the two note
-        #lines can be a point smaller than the account lines above them
-        tb = self.add_table(font_size= 11, content = [['']], alignments=WD_TABLE_ALIGNMENT.CENTER,borders = {'left':False,'right':False,'up':False,'down':False})
+    def add_bank_info(self):
+        #one shaded cell holding the account lines: the account itself a size larger than the
+        #note about the payment codes. the bold words are set off from the rest of the line
+        tb = self.add_table(font_size= 11, content = [['']], alignments=WD_ALIGN_PARAGRAPH.CENTER,borders = {'left':False,'right':False,'up':False,'down':False}, valign=WD_ALIGN_VERTICAL.CENTER, font_name=FONT_ROUND, row_heights=63.25)
         cell = tb.rows[0].cells[0]
-        last = len(self.bank_lines) - 1
-        for i, (text, size) in enumerate(self.bank_lines):
+        face = self.font_for_region(FONT_ROUND)
+        lines = [
+            (11, [('教会奉献账号', True), (' 户名 CCG Hamburg e.V.银行 Ev. Kreditgenossenschaft e.G.\n', False),
+                  ('IBAN', True), (' DE73 5206 0410 0006 6031 30     ', False), ('BIC/SWIFT', True), (' GENODEF1EK1', False)]),
+            (10, [('汇款特别奉献请在汇款目的栏填写相应的两位数字代码（不填表示为一般奉献）', False)]),
+            (10, [('00 建堂基金 / 02 神学教育基金 / 12 吕贝克查经班', False)]),
+        ]
+        for i, (size, parts) in enumerate(lines):
             pg = cell.paragraphs[0] if i==0 else cell.add_paragraph()
+            for run in pg.runs:
+                run._r.getparent().remove(run._r)
             pg.alignment = WD_ALIGN_PARAGRAPH.CENTER
-            pg.paragraph_format.line_spacing = Pt(size * 1.25 * self.line_scale)
-            #the air above and below sits on the outer two lines, so it falls inside the
-            #shaded cell rather than pushing the shading apart from the rest of the column
-            pg.paragraph_format.space_before = Pt(spacing if i==0 else 0)
-            pg.paragraph_format.space_after = Pt(spacing if i==last else 0)
-            run = pg.add_run(text)
-            run.font.name = 'Times New Roman'
-            run._element.rPr.rFonts.set(qn('w:eastAsia'), self.font_for_region(self.format_body['font_name']))
-            run.font.size = Pt(size * self.font_scale)
+            self._set_leading(pg, 13.2)
+            for text, bold in parts:
+                self.write_text(pg, text, face, size * self.font_scale, bold)
         self.shade_row(tb,0,self.shade_color_code,None)
 
     def test_add_finance_table(self):
@@ -828,36 +985,30 @@ class makeBulletin(object):
 
     def make_doc_in_one_go(self, content_file_path, doc_file_path = None, section_spacing = 6):
         self.prepare_contents(content_file_path)
+        #the sections are separated by the space above their headings, not by empty paragraphs
         self.add_monthly_scripture(contents=self.contents['MonthlyScripture'])
-        self.add_spacing(line_spacing=section_spacing)
         self.add_monthly_service_table(contents = self.contents['MonthlyServiceTable'])
-        self.add_spacing(line_spacing = section_spacing)
         self.add_report(self.contents['Report'])
-        self.add_spacing(line_spacing = section_spacing)
         self.add_pray_list(self.contents['Pray'])
-        self.add_spacing(line_spacing = section_spacing)
         self.add_last_month_record_table(self.contents['LastMonthRecord'][0:3],self.contents['LastMonthRecord'][3:])
         #the finance report has to open page 2 in the left column
         self.add_page_break()
         self.region = 'col1'
         self.add_finance_table(self.contents['FinanceTable'])
-        self.add_spacing(line_spacing = section_spacing)
         self.add_corresponding_table()
-        self.add_spacing(line_spacing = section_spacing)
+        self.add_spacing(line_spacing = 10)
         self.add_whatsapp_info_table()
         #the title block has to open the right column of page 2
         self.add_column_break()
         self.region = 'col2'
         self.add_header_info(self.contents['YearScripture'])
-        self.add_spacing(line_spacing = section_spacing)
         self.add_preach_table(self.contents['PreachTable'])
-        self.add_spacing(line_spacing = section_spacing)
+        self.add_spacing(line_spacing = 10)
         self.add_lesson_table()
-        self.add_spacing(line_spacing = section_spacing)
         self.add_meetup_info()
-        self.add_spacing(line_spacing = section_spacing)
+        self.add_spacing(line_spacing = 5)
         self.add_bank_info()
-        self.add_spacing(line_spacing = section_spacing)
+        self.add_spacing(line_spacing = 10)
         self.save_doc(doc_file_path)
 
     def save_doc(self, file_path = None):
@@ -867,8 +1018,8 @@ class makeBulletin(object):
         self.saved_path = str(file_path)
 
 #a column runs from just under the top margin to just above the bottom one
-COLUMN_TOP = 17
-COLUMN_BOTTOM = 570
+COLUMN_TOP = 7
+COLUMN_BOTTOM = 587
 COLUMN_HEIGHT = COLUMN_BOTTOM - COLUMN_TOP
 #page 1 flows through two columns before its region ends, the page 2 regions only one
 REGION_COLUMNS = {'page1': 2, 'col1': 1, 'col2': 1}
