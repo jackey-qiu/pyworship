@@ -188,6 +188,13 @@ db_types:
                 3rd_week: lineEdit_3rd_week_note
                 4th_week: lineEdit_4th_week_note
                 5th_week: lineEdit_5th_week_note
+            cleanup_restroom_info:
+                map_name: 管堂组（卫生间）
+                1st_week: lineEdit_1st_week_note
+                2nd_week: lineEdit_2nd_week_note
+                3rd_week: lineEdit_3rd_week_note
+                4th_week: lineEdit_4th_week_note
+                5th_week: lineEdit_5th_week_note
             name_info:
                 map_name: none
                 role: x_role_note
