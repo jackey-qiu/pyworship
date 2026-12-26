@@ -50,6 +50,12 @@ def set_cell_border(cell, left = False, right = False, up = False, down = False)
               'start':kwargs_template['start'] | {'val': ['nil','single'][int(left)]},
               'end':kwargs_template['end'] | {'val': ['nil','single'][int(right)]}}
 
+    #a ruled edge is a real half point line (what the 'Table Grid' style draws). a width of 0
+    #is read as 'no line' by apps other than word, e.g. pages
+    for edge_data in kwargs.values():
+        if edge_data['val']=='single':
+            edge_data.update({'sz': 4, 'color': 'auto', 'space': 0})
+
     tc = cell._tc
     tcPr = tc.get_or_add_tcPr()
 
