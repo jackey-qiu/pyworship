@@ -131,15 +131,7 @@ REFERENCE = re.compile(r'^(?P<verse>.*?)[\s\u3000]*(?<![\u4e00-\u9fff0-9A-Za-z])
                        r'(?P<book>[\u4e00-\u9fff]{1,8})\s*(?P<chapter>\d+\s*[:\uff1a]\s*\d+(?:\s*[-\u2013\u2014]\s*\d+)?)\s*$')
 
 def split_reference(text):
-    """'verse text. Book 1:2-3' -> (verse text, 'Book 1:2-3'); no reference -> (text, None)
-
-    a vertical bar names the reference outright: 'verse text|Book 1:2-3' (typed as it is to
-    be printed). without one the reference is looked for at the end of the text
-    """
-    for bar in ('|', '\uff5c'):
-        if bar in text:
-            verse, reference = text.rsplit(bar, 1)
-            return verse.strip(), (reference.strip() or None)
+    """'verse text. Book 1:2-3' -> (verse text, 'Book 1:2-3'); no reference -> (text, None)"""
     found = REFERENCE.match(text.strip())
     if found==None or found.group('verse')=='':
         return text.strip(), None
